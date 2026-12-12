@@ -1,11 +1,12 @@
 from fastapi import FastAPI, Request,HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
-from routers import basic, user
+from routers import basic, user,chat
 
 app = FastAPI(title="Demo")
 app.include_router(basic.router)
 app.include_router(user.router)
+app.include_router(chat.router)
 
 @app.middleware("http")
 async def printLog(request, call_next):
