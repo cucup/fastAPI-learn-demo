@@ -9,7 +9,7 @@ router = APIRouter(tags=["对话"])
 
 class User(BaseModel):
     name: str
-    description: str | None
+    description: str | None = None
 
 users = [
     User(name="Plumbus", description="A multi-purpose household device."),
@@ -42,12 +42,15 @@ async def chat_stream_no_annotation():
         yield user
         await asyncio.sleep(1)
 
-@router.get("/chat/no-async-yield-from", response_class=EventSourceResponse, summary="yield from返回")
-def stream_image_no_async_yield_from() -> Iterable[str]:
-    yield from items
-
 @router.get("/chat/logs_stream", response_class=EventSourceResponse, summary="raw_data返回")
 async def stream_logs() -> AsyncIterable[ServerSentEvent]:
     for log_line in logs:
         yield ServerSentEvent(raw_data=log_line)
         await asyncio.sleep(1)
+
+@router.get("/chat/typewriter", response_class=EventSourceResponse)
+async def typewriter(printer_str: str = "流式输出，一个字一个字地出现; 模拟这是LLM输出的一大段结果， 看看这些结果是否会挨个慢慢输出"):
+    for ch in printer_str:
+        yield ServerSentEvent(raw_data=ch)    # raw_data → data: 流（无引号）
+        await asyncio.sleep(0.15)
+    yield ServerSentEvent(raw_data="[DONE]")
