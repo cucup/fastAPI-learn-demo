@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Iterable, AsyncIterable
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
@@ -49,8 +49,19 @@ async def stream_logs() -> AsyncIterable[ServerSentEvent]:
         await asyncio.sleep(1)
 
 @router.get("/chat/typewriter", response_class=EventSourceResponse)
-async def typewriter(printer_str: str = "流式输出，一个字一个字地出现; 模拟这是LLM输出的一大段结果， 看看这些结果是否会挨个慢慢输出"):
-    for ch in printer_str:
-        yield ServerSentEvent(raw_data=ch)    # raw_data → data: 流（无引号）
-        await asyncio.sleep(0.15)
-    yield ServerSentEvent(raw_data="[DONE]")
+async def typewriter(
+    request: Request,
+    printer_str: str = "流式输出，一个字一个字地出现; 模拟这是LLM输出的一大段结果， 看看这些结果是否会挨个慢慢输出",
+):
+    sent = 0
+    try:
+        for ch in printer_str:
+            if await request.is_disconnected():
+                print(f"[typewriter] 客户端断开，已发 {sent} 帧，主动停止")
+                return
+            yield ServerSentEvent(raw_data=ch)
+            sent += len(ch)
+            await asyncio.sleep(0.3)
+        yield ServerSentEvent(raw_data="[DONE]")
+    finally:
+        print(f"[typewriter] 生成器结束，共发 {sent} 帧")
