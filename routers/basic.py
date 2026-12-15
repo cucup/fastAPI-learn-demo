@@ -9,6 +9,10 @@ class Item(BaseModel):
     name: str
     price: float
 
+@router.get("")
+async def get_basic():
+    return "basic Page"
+
 
 @router.get("/name/{id}")
 async def get_number(id: int = Path(gt=1, lt=101, description="id的描述")):
