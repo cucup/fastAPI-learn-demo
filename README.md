@@ -8,11 +8,11 @@
 
 | 项 | 版本 / 说明 |
 |---|---|
-| Python | 3.12 |
-| Web 框架 | FastAPI 0.166（`fastapi[standard]`），基于 Starlette |
-| 数据校验 | Pydantic 2.x（`BaseModel` / `Field` / `field_validator`） |
+| Python | 3.12.16 |
+| Web 框架 | FastAPI 0.166.0（`fastapi[standard]`）、Starlette 1.10.0 |
+| 数据校验 | Pydantic 2.14.4（`BaseModel` / `Field` / `field_validator`） |
 | 包管理 | uv（`pyproject.toml` + `uv.lock`，PyPI 走阿里云镜像） |
-| 测试 | pytest 9（`TestClient`） |
+| 测试 | pytest 9.2.0（`TestClient`） |
 | 打包 | Docker 多阶段构建，基础镜像 `python:3.12-slim`，镜像体积 268.9 MB |
 
 ## 目录结构
@@ -27,7 +27,7 @@
 ├── UserInfo.py          # 用户输入模型：手机号 / 日期自定义校验
 ├── commonResponse.py    # 统一响应模型 UserResponse 与构造方法
 ├── test_api.py          # 3 个接口级测试用例
-├── demos/               # 与主服务无关的独立实验脚本（直接 python 运行）
+├── demos/               # 独立实验脚本，与主服务无关（跑法见下文「demos 怎么跑」）
 │   ├── asyncio_demo.py  # 串行 vs gather、wait_for 超时、Semaphore 限流
 │   ├── cpu_demo.py      # CPU 密集：串行 / 线程池 / 进程池 对比
 │   └── blocking_demo.py # 阻塞调用对事件循环的影响（旁路 /health 对照）
@@ -81,6 +81,7 @@ docker stop demo && docker rm demo
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/` | 根路径健康检查 |
+| GET | `/basic` | 组内根路径，返回纯文本 `"basic Page"` |
 | GET | `/basic/name/{id}` | 路径参数校验，`id` 限定 2–100 |
 | GET | `/basic/search` | 查询参数校验，`pageNo` 0–10、`pageSize` 1–10 |
 | POST | `/basic/items` | 请求体模型绑定，返回含税总价 |
@@ -91,6 +92,8 @@ docker stop demo && docker rm demo
 | GET | `/chat/stream_no_annotation` | 同上，但路由无返回注解（对比序列化差异） |
 | GET | `/chat/logs_stream` | SSE：`raw_data` 推送原始文本，不带 JSON 引号 |
 | GET | `/chat/typewriter` | SSE：打字机效果，0.3s/字，结束补 `[DONE]` |
+
+按组访问时注意尾斜杠：`/basic` 是 `@router.get("")` 注册的路径，访问 `/basic/` 会 **307** 重定向到 `/basic`（Starlette 的 `redirect_slashes` 行为）；如果路由改写成 `@router.get("/")`，注册路径就变成 `/basic/`，那时 307 的方向反过来。
 
 ### 统一错误格式
 
@@ -128,6 +131,24 @@ uv run pytest test_api.py -v
 
 3 个用例，覆盖根路径 200、`/user/user_info` 多字段校验聚合 400、`/basic/name/0` 路径参数越界 400。用的是 `TestClient`，不需要真起服务。
 
+## demos 怎么跑
+
+`demos/` 里是学习期的对照实验，跟主服务没有依赖关系：
+
+```bash
+# 纯脚本，直接跑（约 20s，逐行打印耗时）
+uv run python demos/asyncio_demo.py
+uv run python demos/cpu_demo.py          # 约 10s
+
+# blocking_demo 本身是个 FastAPI app，要用 uvicorn 起，再对比旁路接口被卡多久
+uv run uvicorn demos.blocking_demo:app --host 127.0.0.1 --port 8000
+curl -s localhost:8000/slow_block &
+sleep 0.3
+curl -o /dev/null -w '%{time_total}s\n' localhost:8000/health
+```
+
+`/slow_block` 里是 `time.sleep(3)`，`/slow_ok` 里是 `await asyncio.sleep(3)`，两个各打一遍就能看出事件循环有没有被占住。
+
 ## 关键实现
 
 **校验放模型层，不散在路由里。** `UserInfo` 用 `Field(ge/le)` 表达取值范围，跨字段或格式化规则用 `@field_validator`：手机号用 `1[3-9]\d{9}` 全匹配，`purchase_date` 限定在 1970-01-01 至今天。校验失败由框架抛 `RequestValidationError`，全局处理器再统一收口，路由函数里看不到一行 `if not ...: raise`。
@@ -138,6 +159,7 @@ uv run pytest test_api.py -v
 
 - `yield` Pydantic 对象时，框架统一做 JSON 序列化，字符串会变成 `data: "字"`（带引号）
 - 要纯文本（打字机效果必须这样），用 `ServerSentEvent(raw_data=...)`
+- 有没有返回注解，序列化结果不一样：`-> AsyncIterable[User]` 走紧凑格式（`{"name":"Plumbus"}`），不加注解走 `json.dumps` 默认分隔符（`{"name": "Plumbus"}`，冒号后带空格）
 
 **并发用 `asyncio`，不阻塞事件循环。** 见 `demos/`：`await asyncio.sleep()` 期间旁路接口仍可响应，`time.sleep()` 会把整个事件循环卡住；IO 密集用 `asyncio.gather` 并发，`Semaphore` 控制同时在飞的任务数；CPU 密集走 `ProcessPoolExecutor`。
 
@@ -145,18 +167,20 @@ uv run pytest test_api.py -v
 
 ## 实测记录
 
-单机 Apple Silicon / macOS / Python 3.12 上跑出来的数字，用来对照自己的理解：
+单机 Apple Silicon / macOS / Python 3.12.16 上跑出来的数字，随机器负载会有小幅波动：
 
 | 场景 | 结果 |
 |---|---|
-| 串行调用 3 个 1s 任务 | 3.0 s |
-| `asyncio.gather` 并发同上 | 1.0 s |
-| `Semaphore(2)` 跑 5 个任务 | 3.01 s（3 波） |
+| 串行调用 3 个 1s 任务 | 3.00 s |
+| `asyncio.gather` 并发同上 | 1.00 s |
+| `Semaphore(2)` 跑 5 个任务 | 3.00 s（3 波） |
 | `Semaphore(5)` 跑 5 个任务 | 1.00 s（1 波） |
-| 路由里 `time.sleep(3)`，旁路 `/health` | 被卡 2.71 s |
-| 换成 `await asyncio.sleep(3)` | 0.001 s |
-| CPU 密集任务：串行 / 线程池 4 / 进程池 4 | 3.05 s / 2.99 s / 0.85 s |
-| 镜像体积：多阶段 uv 版 / 单阶段 pip 版 | 268.9 MB / 316.4 MB |
+| `Semaphore(2)` 里写 `time.sleep(1)` | 5.02 s（名额没用，退化成串行） |
+| 路由里 `time.sleep(3)`，旁路 `/health` | 被卡 2.65 s |
+| 换成 `await asyncio.sleep(3)` | 0.002 s |
+| CPU 密集任务：串行 / 线程池 4 / 进程池 4 | 3.04 s / 3.00 s / 0.90 s |
+| 镜像体积：多阶段 uv 版 | 268.9 MB |
+| 镜像体积：单阶段 pip 直装版（对照实验） | 316.4 MB |
 | 容器内 `CMD python main.py`（绑 127.0.0.1） | 宿主机访问失败 |
 
 ## 已知问题与后续
