@@ -1,0 +1,10 @@
+.venv
+__pycache__
+*.pyc
+.git
+.idea
+.pytest_cache
+requirements.txt
+线程池与进程池.png
+asyncDemo
+documents
