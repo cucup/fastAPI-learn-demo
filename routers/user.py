@@ -1,5 +1,5 @@
-from fastapi import FastAPI,APIRouter
-import UserInfo
+from fastapi import APIRouter
+from entity import UserInfo
 import commonResponse
 
 router = APIRouter(prefix="/user",tags=["用户"])

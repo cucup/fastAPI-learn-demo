@@ -1,6 +1,7 @@
 # 引入pydantic依赖
 from pydantic import BaseModel
-import UserInfo
+from entity import UserInfo
+
 
 class UserResponse(BaseModel):
     ok: bool

@@ -2,7 +2,9 @@ from fastapi import FastAPI, Request,HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from routers import basic, user,chat
+from dotenv import load_dotenv
 
+load_dotenv()
 app = FastAPI(title="Demo")
 app.include_router(basic.router)
 app.include_router(user.router)

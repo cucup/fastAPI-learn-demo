@@ -1,9 +1,14 @@
 import asyncio
 from collections.abc import Iterable, AsyncIterable
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from openai import OpenAIError
 from pydantic import BaseModel
+import time
+from fastapi.responses import JSONResponse
+from llm.client import get_async_openai
 
 router = APIRouter(tags=["对话"])
 
@@ -65,3 +70,41 @@ async def typewriter(
         yield ServerSentEvent(raw_data="[DONE]")
     finally:
         print(f"[typewriter] 生成器结束，共发 {sent} 帧")
+
+@router.get("/chat/ping", summary="LLM 连通性自检")
+async def chat_ping(provider: Literal["doubao","deepseek","qwen"] = "doubao", q: str = "只回两个字：通了"):
+    try:
+        client, model = get_async_openai(provider)
+    except (KeyError, RuntimeError, ValueError, OpenAIError) as e:
+        return JSONResponse(status_code=400,
+                            content={"ok": False, "data": None, "message": str(e)})
+
+    t0 = time.perf_counter()
+    try:
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": q}],
+            max_tokens=128,
+            temperature=0
+        )
+    except Exception as e:
+        cost_ms = int((time.perf_counter() - t0) * 1000)
+        return JSONResponse(status_code=502, content={
+            "ok": False, "data": {"provider": provider, "elapsed_ms": cost_ms},
+            "message": f"{type(e).__name__}: {e}",
+        })
+
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    usage = resp.usage
+    print(f"[llm] provider={provider} model={model} elapsed={elapsed_ms}ms "
+          f"prompt={usage.prompt_tokens} completion={usage.completion_tokens}")
+
+    return {"ok": True,
+            "data": {"provider": provider,
+                     "model": resp.model,
+                     "content": resp.choices[0].message.content,
+                     "finish_reason": resp.choices[0].finish_reason,
+                     "prompt_tokens": usage.prompt_tokens,
+                     "completion_tokens": usage.completion_tokens,
+                     "elapsed_ms": elapsed_ms},
+            "message": "ok"}
